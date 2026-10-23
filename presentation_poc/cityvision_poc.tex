@@ -630,12 +630,13 @@ EoMT & 0,8423 & 0,8426\\
 \vspace{1mm}
 \begin{columns}[T,onlytextwidth]
 \column{0.40\textwidth}
-{\footnotesize\bfseries\color{accent}\href{https://huggingface.co/spaces/DaryaEL/cityvision-poc}{huggingface.co/spaces/DaryaEL/cityvision-poc}}\par\vspace{3mm}
+{\footnotesize\bfseries\color{accent}\href{https://huggingface.co/spaces/DaryaEL/cityvision-poc}{huggingface.co/spaces/DaryaEL/cityvision-poc}}\par\vspace{1mm}
+{\scriptsize\color{bodyc}Code~: \href{https://github.com/delnouty/cityvision-segmentation/tree/poc-mask2former}{github.com/delnouty/cityvision-segmentation} (poc-mask2former)}\par\vspace{2mm}
 \begin{enumerate}\small\setlength{\itemsep}{1mm}
 \item \textbf{Dataset}~: comptages, exemples par ville et par classe, égalisation, CLAHE, flou
 \item \textbf{Prediction}~: choix d'une image et d'un modèle, masque prédit et scores
 \item \textbf{Model comparison}~: précision, vitesse, bootstrap, courbes
-\end{enumerate}\par\vspace{3mm}
+\end{enumerate}\par\vspace{1.5mm}
 \soft{\small Accessibilité (WCAG)~: textes alternatifs, tableau sous chaque graphique, couleurs lisibles par les daltoniens, commandes au clavier.}
 \column{0.57\textwidth}
 \fcolorbox{linec}{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxsep-0.8pt\relax]{img/demo_prediction.png}}
@@ -663,7 +664,8 @@ EoMT & 0,8423 & 0,8426\\
 \begin{statbox}[cvgreen]{\fontsize{20}{22}\selectfont\bfseries\color{paper}$-$15~\%}\par{\color{paleblue}d'erreur restante (1 $-$ mIoU)}\end{statbox}
 \end{columns}
 \vspace{9mm}
-{\fontsize{14}{17}\selectfont\bfseries\color{mint}Merci. Questions~?}
+{\fontsize{14}{17}\selectfont\bfseries\color{mint}Merci. Questions~?}\par\vspace{5mm}
+{\footnotesize\color{paleblue}Code~: \href{https://github.com/delnouty/cityvision-segmentation/tree/poc-mask2former}{github.com/delnouty/cityvision-segmentation} (branche poc-mask2former)\\Démo~: \href{https://huggingface.co/spaces/DaryaEL/cityvision-poc}{huggingface.co/spaces/DaryaEL/cityvision-poc}\par}
 \note{(≈ 30 s) Pour conclure~: EoMT, un modèle de 2025, améliore la baseline de 2,7 points de mIoU, de façon statistiquement significative~: 15~\% de l'erreur restante en moins, davantage sur les classes difficiles. Il égale Mask2Former en précision tout en étant 2,5 fois plus rapide sur GPU en demi-précision. Un ré-entraînement complet reproduit ces résultats à moins de 0,002 près. Recommandation~: adopter EoMT pour la prochaine version de CityVision, servi sur GPU, avec de l'augmentation de données. Merci, je réponds volontiers à vos questions.}
 \end{frame}
 }
