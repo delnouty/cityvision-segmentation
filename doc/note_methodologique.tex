@@ -1,0 +1,693 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=2cm,top=1.8cm,bottom=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{bm}
+\usepackage{dsfont}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,babel}
+\usepackage[colorlinks=true,urlcolor=blue,linkcolor=black,citecolor=black]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlist{leftmargin=1.3em,itemsep=1pt,topsep=2pt,parsep=0pt}
+\titleformat{\section}{\Large\bfseries}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\AtBeginDocument{\shorthandoff{;:!?}}
+
+\definecolor{navy}{HTML}{15202E}
+\definecolor{cvblue}{HTML}{2A78D6}
+\definecolor{cvorange}{HTML}{EB6834}
+\definecolor{cvgreen}{HTML}{1BAF7A}
+\definecolor{cellgrey}{HTML}{D5DAE0}
+
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator{\softmax}{softmax}
+\DeclareMathOperator{\BCE}{BCE}
+\DeclareMathOperator{\MLP}{MLP}
+\newcommand{\1}{\mathds{1}}
+\newcommand{\num}[1]{\ensuremath{#1}}
+
+\begin{document}
+\sloppy
+
+\begin{center}
+{\LARGE\bfseries Note méthodologique~: preuve de concept}\par\vspace{3pt}
+{\large Segmentation sémantique de scènes urbaines avec EoMT}\par\vspace{2pt}
+{\small Darya Filatova \textperiodcentered\ projet CityVision}
+\end{center}
+
+{\small\textbf{Résumé.} Le modèle de segmentation du projet, un ResNet50-UNet (mIoU de validation 0,816), est
+comparé à un modèle récent, EoMT (CVPR~2025) \cite{eomt}, et à son prédécesseur Mask2Former (CVPR~2022)
+\cite{m2f}, ré-entraînés dans les mêmes conditions sur Cityscapes ramené à 9~classes. EoMT atteint
+0,843 de mIoU (+0,027, intervalle de confiance à 95\,\% [0,022~; 0,032]), soit 15\,\% de l'erreur restante
+en moins~; il égale Mask2Former en précision en étant 2,5 fois plus rapide sur GPU en bf16. L'analyse de
+l'importance des caractéristiques montre qu'EoMT dépend beaucoup moins des détails fins et de la couleur
+que la baseline. Tous les chiffres proviennent des scripts du projet (\texttt{scripts/evaluate\_poc.py},
+\texttt{scripts/interpret\_poc.py}) et du notebook \texttt{notebooks/poc\_entrainement.ipynb}.\par}
+
+% =====================================================================
+\section{Dataset retenu}
+% =====================================================================
+
+\textbf{Cityscapes} \cite{cityscapes}~: photos de rue prises depuis un véhicule dans des villes
+principalement allemandes, en $2048\times1024$, annotées pixel par pixel. On utilise les découpages
+officiels~: \textbf{2\,975 images d'entraînement} (18 villes) et \textbf{500 images de validation}
+(3 villes~: Francfort, Lindau, Münster)~; les labels du test ne sont pas publics. C'est le jeu de données
+sur lequel le modèle actuel du projet a été entraîné.
+
+\textbf{Classes.} Les \emph{labelIds} d'origine sont regroupés en 9~classes~: route (7), bâtiment (11),
+végétation (21), ciel (23), personne (24), voiture (26), panneau (20), vélo (33)~; la classe \textbf{fond}
+regroupe toutes les autres (trottoir, terrain, poteaux, cyclistes, camions, bus, motos\ldots) ainsi que
+les pixels non annotés. Tout pixel a donc une classe (table dans \texttt{cityvision/constants.py}).
+
+\textbf{Prétraitement.} Images redimensionnées en $512\times1024$ (bilinéaire~; plus proche voisin pour
+les masques) et normalisées avec les moyennes et écarts-types d'ImageNet. Aucune augmentation de données,
+pour aucun modèle~: la comparaison isole l'effet de l'architecture.
+
+\textbf{Déséquilibre.} Le jeu est très déséquilibré (figure~\ref{fig:share})~: route, fond et bâtiments
+couvrent 74\,\% des pixels, personnes, panneaux et vélos moins de 2\,\% au total. Les panneaux sont pourtant
+présents dans 94\,\% des images d'entraînement (2\,808 sur 2\,975)~: ce sont de petits objets, pas des objets
+rares. Les trois modèles utilisent le même \textbf{échantillonneur pondéré}~: chaque image est tirée avec
+un poids égal au plus grand poids de classe qu'elle contient (0,5 pour le fond, 2,5 pour les personnes, 3 pour
+les panneaux et les vélos, 1 sinon). Comme au moins 94\,\% des images contiennent un panneau, presque toutes
+reçoivent le poids 3~: l'échantillonnage est \textbf{quasi uniforme} (enrichissement mesuré en pixels des
+petites classes~: $\times$1,02). Le déséquilibre est en pratique traité par la perte~: entropie croisée et
+Dice pondérées pour la baseline~; pour les modèles à masques, chaque classe présente compte pour un masque
+dans la perte, quelle que soit sa surface.
+
+\textbf{Validation.} Faute de labels de test, les 500 images de validation officielles servent à la fois à
+l'arrêt anticipé et à l'évaluation finale~; l'optimisme de ce choix est contrôlé en section~\ref{sec:res}.
+La répartition des classes en validation est proche de celle de l'entraînement (figure~\ref{fig:share}), avec
+un peu plus de vélos (0,6\,\% contre 0,4\,\% des pixels).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/dataset.png}
+\caption{Une image de validation et son masque à 9 classes~; part des pixels par classe en entraînement
+(2\,975 images) et en validation (500 images), après regroupement.}
+\label{fig:share}
+\end{figure}
+
+% =====================================================================
+\section{Les concepts de l'algorithme récent}
+% =====================================================================
+
+\subsection{De la classification de pixels à la classification de masques}
+
+La baseline produit, pour chaque pixel $x$, des scores $z_c(x)$ sur les classes et prédit
+$\hat y(x)=\argmax_c z_c(x)$~: plus d'un demi-million de décisions indépendantes par image.
+Mask2Former \cite{m2f} et EoMT \cite{eomt} prédisent à la place un \textbf{ensemble fixe de $N$ paires}
+$\{(\bm p_q, m_q)\}_{q=1}^{N}$ ($N=100$ pour Mask2Former, 200 pour EoMT)~: $\bm p_q$ est une distribution
+sur les 9~classes plus une classe «~aucun objet~» $\varnothing$, et $m_q$ un masque (en logits, au quart de
+la résolution). La carte sémantique est obtenue en sommant les masques pondérés par leur probabilité~:
+\[
+S_c(x)=\sum_{q=1}^{N} p_q(c)\,\sigma\big(m_q(x)\big),\qquad \hat y(x)=\argmax_c S_c(x).
+\]
+Côté données, chaque carte de labels devient un ensemble de masques binaires, un par classe présente~:
+$\mathcal{G}(y)=\{(c_j,g_j)\}_{j=1}^{K}$, $g_j(x)=\1[y(x)=c_j]$ (figure~\ref{fig:masks}). Un masque couvre
+un objet entier~: c'est l'argument principal pour les petites classes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/masques_binaires_fr.png}
+\caption{Les huit masques binaires de l'image de la figure~\ref{fig:share}, un par classe présente~: ce
+sont les cibles des modèles à masques.}
+\label{fig:masks}
+\end{figure}
+
+\subsection{Apprendre un ensemble~: appariement hongrois et perte}
+
+L'ordre des requêtes étant arbitraire, chaque masque réel est d'abord associé à exactement une requête par
+l'\textbf{algorithme hongrois} \cite{kuhn}, qui minimise le coût total d'association~:
+\[
+\hat\sigma=\argmin_{\sigma}\sum_{j=1}^{K}\Big[-2\,p_{\sigma(j)}(c_j)
++5\,\BCE\big(m_{\sigma(j)},g_j\big)+5\,\mathrm{Dice}\big(m_{\sigma(j)},g_j\big)\Big].
+\]
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1mm,y=1mm,font=\footnotesize]
+  \foreach \c/\lab in {0/route,1/voiture,2/personne}{
+    \fill[navy, rounded corners=0.5mm] (17+\c*15.5,0) rectangle (17+\c*15.5+14.5,4.6);
+    \node[text=white,font=\footnotesize\bfseries] at (17+\c*15.5+7.25,2.3) {\lab};}
+  \foreach \r in {1,...,6}{
+    \node[anchor=west] at (0,-\r*5+2.1) {requête \r};
+    \foreach \c in {0,1,2}{
+      \fill[cellgrey!60, rounded corners=0.5mm] (17+\c*15.5,-\r*5) rectangle (17+\c*15.5+14.5,-\r*5+4.2);}}
+  \foreach \r/\c in {1/2,2/0,5/1}{
+    \fill[cvgreen, rounded corners=0.5mm] (17+\c*15.5,-\r*5) rectangle (17+\c*15.5+14.5,-\r*5+4.2);
+    \node[text=white,font=\footnotesize\bfseries] at (17+\c*15.5+7.25,-\r*5+2.1) {apparié};}
+\end{tikzpicture}
+\caption{Appariement hongrois sur un exemple (6 requêtes, 3 classes présentes)~: chaque masque réel reçoit
+exactement une requête~; les requêtes 3, 4 et 6 ont pour cible «~aucun objet~».}
+\label{fig:hung}
+\end{figure}
+
+Les requêtes non appariées ont pour cible $\varnothing$. La perte reprend les mêmes termes sur cet
+appariement (poids 2, 5, 5~; poids 0,1 pour $\varnothing$ dans l'entropie croisée), les masques étant
+évalués sur 12\,544 points choisis surtout là où le modèle hésite. Elle est appliquée à chaque étape
+intermédiaire (\emph{supervision profonde}~: 10 étapes pour Mask2Former, 4 pour EoMT).
+
+\subsection{L'attention masquée (Mask2Former)}
+
+Mask2Former empile un backbone (Swin-Tiny), un \emph{pixel decoder} (6 couches d'attention déformable) et
+un décodeur de 9 couches où les requêtes interrogent l'image. Sa nouveauté est l'\textbf{attention
+masquée}~: chaque requête ne regarde que les pixels de son masque prédit à la couche précédente,
+\[
+X_l=\softmax\Big(\mathcal{M}_{l-1}+\tfrac{Q_lK_l^{\top}}{\sqrt d}\Big)V_l+X_{l-1},\qquad
+\mathcal{M}_{l-1}(q,x)=\begin{cases}0 & \text{si }\sigma\big(m_q^{(l-1)}(x)\big)\ge 0{,}5,\\ -\infty & \text{sinon.}\end{cases}
+\]
+Le masque s'affine de couche en couche et l'apprentissage converge plus vite. C'est précis, mais lourd.
+
+\subsection{EoMT~: un ViT encodeur seul}
+
+EoMT \cite{eomt} garde la formulation et la perte de Mask2Former mais \textbf{supprime le pixel decoder et
+le décodeur}. L'image est découpée en $32\times64=2\,048$ patchs de $16\times16$ pixels, traités par un
+Vision Transformer ViT-B pré-entraîné avec DINOv2 \cite{dinov2} (12 blocs, dimension 768). Avant le
+10\textsuperscript{e} bloc, 200 requêtes apprises sont ajoutées à la séquence~: dans les trois derniers
+blocs, requêtes et patchs interagissent par simple auto-attention (figure~\ref{fig:eomt}). Un petit module
+produit la classe de chaque requête, $\bm p_n=\softmax(W\bm q_n)$, et son masque,
+$m_n=\langle\MLP_3(\bm q_n),\,\mathcal{U}(T)\rangle$, produit scalaire avec les patchs $T$ remontés au quart
+de la résolution par deux convolutions transposées $\mathcal{U}$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1mm,y=1mm,font=\footnotesize,
+  arr/.style={-{Latex[length=2mm]}, line width=1pt, navy}]
+  \node[draw=cellgrey, fill=white, rounded corners=1mm, text width=26mm, align=left, inner sep=1.5mm,
+        minimum height=11mm] (in) at (14,0) {\textbf{Entrée}~: 2\,048 patchs, 1~jeton CLS, 4~registres};
+  \foreach \i in {1,...,12}{
+    \pgfmathsetmacro{\xx}{33+(\i-1)*7}
+    \ifnum\i>9
+      \fill[cvgreen, rounded corners=0.6mm] (\xx,-5.5) rectangle (\xx+6.2,5.5);
+    \else
+      \fill[cellgrey, rounded corners=0.6mm] (\xx,-5.5) rectangle (\xx+6.2,5.5);
+    \fi
+    \node[font=\footnotesize\bfseries] at (\xx+3.1,0) {\i};}
+  \draw[arr] (in.east) -- (32.5,0);
+  \draw[arr] (117.5,0) -- (121,0);
+  \node[draw=cvgreen, line width=0.8pt, rounded corners=1mm, text width=26mm, align=left, inner sep=1.5mm,
+        minimum height=11mm] at (136,0) {\textbf{Module de masques}~: classe et masque par requête};
+  \node[font=\footnotesize\bfseries, text=cvgreen!70!black] at (103,10) {+ 200 requêtes};
+  \draw[arr, cvgreen!70!black] (103,8) -- (103,6);
+\end{tikzpicture}
+\caption{EoMT~: blocs ViT-B pré-entraînés (gris)~; dans les trois derniers (vert), requêtes et patchs
+partagent l'auto-attention. Ni pixel decoder ni décodeur.}
+\label{fig:eomt}
+\end{figure}
+
+\textbf{Mask annealing.} L'attention masquée aide à apprendre mais coûte à l'inférence. EoMT l'utilise
+dans les trois derniers blocs au début de l'entraînement, puis la retire bloc par bloc~: la probabilité
+de l'appliquer au bloc $b$ décroît de 1 à 0,
+\[
+P_b(t)=\Big(1-\frac{t-t^{s}_b}{t^{e}_b-t^{s}_b}\Big)^{0{,}9}\quad\text{pour } t^{s}_b\le t<t^{e}_b .
+\]
+Sur nos 14\,880 pas d'optimisation, le retrait a lieu entre les pas 2\,976 et 11\,904 (époques 4 à 16)~;
+les quatre dernières époques sont entièrement sans masque. À l'inférence, le modèle est un simple passage
+dans un ViT~: il n'utilise que des opérations très optimisées en demi-précision et ne calcule aucun masque
+intermédiaire, d'où sa vitesse. Les auteurs annoncent une précision comparable à l'état de l'art, jusqu'à
+4 fois plus vite avec ViT-L, à condition de disposer d'un modèle suffisamment grand et d'un
+pré-entraînement étendu \cite{eomt}.
+
+% =====================================================================
+\section{La modélisation}
+% =====================================================================
+
+\subsection{Méthodologie}
+
+Trois modèles sont entraînés \textbf{dans les mêmes conditions}~: mêmes images, même résolution, même
+échantillonneur pondéré, même budget (20 époques, lot effectif de 4, arrêt anticipé après 5 époques sans
+progrès de la mIoU de validation, meilleur point de contrôle conservé), même métrique calculée par le même
+code. Ce qui diffère fait partie de chaque méthode~: le point de départ pré-entraîné et la recette
+d'entraînement de son article (tableau~\ref{tab:recipe}). Aucun point de départ n'a été entraîné sur les
+annotations de Cityscapes. Mask2Former sert de \textbf{point de comparaison} pour EoMT~: même formulation
+par masques, modèle entier pré-entraîné dans les deux cas, mais encodeur et décodeur différents. En
+revanche, entre la baseline et les modèles à masques, trois choses changent à la fois~: la formulation
+(masques), l'encodeur (ResNet-50 contre Swin-Tiny ou ViT-B) et le pré-entraînement (encodeur seul sur
+ImageNet contre modèle entier sur ADE20K ou COCO). Ce protocole ne permet donc pas de séparer l'effet de la
+formulation de celui du pré-entraînement complet.
+
+\begin{table}[h]
+\centering\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}>{\bfseries\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{4.9cm}@{}}
+\toprule
+ & ResNet50-UNet (baseline) & Mask2Former Swin-Tiny & EoMT ViT-B \\
+\midrule
+Point de départ & encodeur ImageNet & modèle entier ADE20K & modèle entier COCO panoptique (ViT DINOv2) \\
+Perte & CE + Dice pondérées (poids 0,5 à 3) & appariement + CE, BCE, Dice & idem, une perte par bloc \\
+Optimiseur & Adam & AdamW, décroissance 0,05 & AdamW, décroissance 0,05 \\
+Taux d'apprentissage & $10^{-4}$ décodeur, $10^{-5}$ encodeur, constant & $10^{-4}$, backbone $10^{-5}$~; warm-up de 250 pas puis décroissance polynomiale (0,9) & $10^{-4}\times0{,}8^{\,11-l}$ pour le bloc $l$~; warm-up des têtes (375 pas, ViT gelé) puis du ViT (750 pas), puis décroissance polynomiale \\
+Lot, précision & 4, fp32 & $2\times2$ accumulés, bf16, norme du gradient $\le0{,}01$ & $2\times2$ accumulés, bf16, norme du gradient $\le0{,}01$ \\
+Spécifique & --- & tête 150 $\rightarrow$ 9 classes & position embeddings $40\times40\rightarrow32\times64$, mask annealing \\
+\bottomrule
+\end{tabular}
+\caption{Recettes d'entraînement (\texttt{src/training\_resnet50.py}, \texttt{training\_mask2former.py},
+\texttt{training\_eomt.py}).}
+\label{tab:recipe}
+\end{table}
+
+\textbf{Adaptations propres au projet.} Le GPU portable disponible (8~Go) impose des lots de 2 avec
+accumulation de gradient pour les transformers, ce qui donne le même lot effectif de 4 que la baseline,
+et la demi-précision bf16. Le point de départ EoMT attend des images carrées de $640\times640$~; ses
+\emph{position embeddings} ($40\times40$) sont interpolés en bicubique vers notre grille $32\times64$. Les
+calendriers officiels (warm-up, mask annealing) sont ramenés aux mêmes proportions de nos 14\,880 pas.
+Pour EoMT, l'arrêt anticipé est suspendu pendant le retrait des masques, et la validation se fait
+toujours \textbf{sans masque}, comme en production.
+
+\textbf{Courbes d'apprentissage} (figure~\ref{fig:curves}). Les deux modèles à masques dépassent la
+baseline dès la première époque, grâce à leur point de départ entièrement pré-entraîné. La mIoU d'EoMT
+continue de monter pendant le retrait des masques (époques 4 à 16), ce qui confirme que la validation sans
+masque n'est pas pénalisée. La baseline progresse encore légèrement à la 20\textsuperscript{e} époque. En
+fin d'entraînement, l'écart entraînement $-$ validation atteint +0,083 (baseline), +0,055 (Mask2Former) et
++0,079 (EoMT)~: un sur-apprentissage modéré, attendu sans augmentation de données.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/curves.png}
+\caption{mIoU de validation par époque et écart entraînement $-$ validation (historique MLflow des trois
+entraînements). Zone verte~: retrait des masques d'EoMT.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Métrique d'évaluation}
+
+La métrique est la \textbf{mIoU} (\emph{mean Intersection over Union}), la métrique de référence de
+Cityscapes \cite{cityscapes}. À partir de la matrice de confusion $N$ cumulée sur tous les pixels de
+validation ($N_{ij}$~: pixels de classe réelle $i$ prédits $j$)~:
+\[
+\mathrm{IoU}_c=\frac{N_{cc}}{\sum_j N_{cj}+\sum_i N_{ic}-N_{cc}},\qquad
+\mathrm{mIoU}=\frac{1}{9}\sum_{c}\mathrm{IoU}_c .
+\]
+Contrairement à la précision par pixel, dominée par la route et les bâtiments, la mIoU donne le même poids
+à chaque classe~: un vélo mal segmenté coûte autant qu'une route mal segmentée. C'est adapté à notre
+objectif, qui porte sur les petites classes. La précision par pixel, le nombre de paramètres et le temps
+d'inférence (une image $512\times1024$, après chauffe, prédiction et post-traitement inclus) sont reportés
+en complément.
+
+\subsection{Démarche d'optimisation}
+
+\begin{itemize}
+  \item \textbf{Baseline.} Le ResNet50-UNet est le meilleur de cinq architectures CNN comparées
+        précédemment dans le projet~; sa perte combine entropie croisée et Dice pondérées pour
+        compenser le déséquilibre.
+  \item \textbf{Nouvelles méthodes.} Plutôt qu'une recherche d'hyperparamètres, coûteuse sur un GPU de
+        8~Go, chaque modèle garde les hyperparamètres validés par ses auteurs~: poids de perte (2, 5, 5),
+        AdamW, décroissance polynomiale, et pour EoMT la décroissance du taux d'apprentissage par couche
+        (0,8)~: les premiers blocs, déjà bien pré-entraînés, bougent peu. Seuls les calendriers sont
+        ramenés à notre budget.
+  \item \textbf{Sélection.} Le point de contrôle retenu est celui de meilleure mIoU de validation.
+  \item \textbf{Fiabilité.} Un \textbf{bootstrap apparié} (2\,000 tirages avec remise des 500 images,
+        les mêmes pour les deux modèles) donne l'intervalle de confiance à 95\,\% de chaque écart, la mIoU
+        étant recalculée à chaque tirage à partir de la matrice de confusion cumulée. Un écart est jugé
+        réel si son intervalle exclut zéro.
+\end{itemize}
+
+% =====================================================================
+\section{Une synthèse des résultats}\label{sec:res}
+% =====================================================================
+
+\begin{table}[h]
+\centering\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & ResNet50-UNet & Mask2Former Swin-T & \textbf{EoMT ViT-B} \\
+\midrule
+mIoU de validation & 0,8157 & 0,8419 & \textbf{0,8426} \\
+Écart avec la baseline [IC 95\,\%] & --- & +0,026 [0,021~; 0,031] & \textbf{+0,027 [0,022~; 0,032]} \\
+Précision par pixel & 0,927 & 0,943 & 0,946 \\
+Paramètres & 40,8\,M & 47,4\,M & 93,9\,M \\
+Inférence GPU, bf16 / fp32 & 19 / 36\,ms & 106 / 139\,ms & 43 / 139\,ms \\
+Inférence CPU (2 cœurs, dashboard) & $\approx$\,1,6\,s & $\approx$\,3,2\,s & $\approx$\,4,1\,s \\
+\bottomrule
+\end{tabular}
+\caption{Résultats sur les 500 images de validation ($512\times1024$, 9 classes), tous ré-évalués par
+\texttt{scripts/evaluate\_poc.py}. GPU~: NVIDIA RTX 2000 Ada portable, une image à la fois~; seuls les
+rapports entre modèles se transposent à un autre matériel.}
+\label{tab:res}
+\end{table}
+
+\textbf{Précision.} Les deux modèles à masques battent la baseline de 2,6 à 2,7 points de mIoU, de façon
+significative~: dans les 2\,000 tirages du bootstrap, l'écart est toujours positif. À ce niveau, le gain
+est important~: l'erreur restante ($1-\mathrm{mIoU}$) passe de 0,184 à 0,157, soit \textbf{15\,\% de
+l'erreur restante en moins}. Entre EoMT et Mask2Former, l'écart est de +0,0007 [$-$0,003~; +0,005]~:
+\textbf{égalité en précision}. On peut en conclure que, à formulation par masques et pré-entraînement
+complet égaux, changer d'encodeur (Swin-Tiny et décodeurs, ou ViT-B seul) ne change pas la précision. Le
+gain sur la baseline vient de la combinaison «~formulation par masques + modèle entièrement pré-entraîné~»~;
+ce protocole ne permet pas d'attribuer ce gain à l'un des deux facteurs.
+
+\begin{table}[h]
+\centering\small
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+IoU & Baseline & Mask2Former & EoMT & Écart EoMT $-$ baseline [IC 95\,\%] \\
+\midrule
+fond & 0,755 & 0,813 & 0,827 & +0,072 [0,052~; 0,092] \\
+route & 0,926 & 0,946 & 0,953 & +0,027 [0,013~; 0,041] \\
+bâtiment & 0,860 & 0,892 & 0,893 & +0,032 [0,027~; 0,038] \\
+végétation & 0,895 & 0,903 & 0,902 & +0,007 [0,003~; 0,010] \\
+ciel & 0,918 & 0,912 & 0,907 & $-$0,011 [$-$0,018~; $-$0,005] \\
+\textbf{personne} & 0,728 & 0,769 & 0,770 & \textbf{+0,042 [0,032~; 0,054]} \\
+voiture & 0,914 & 0,930 & 0,934 & +0,020 [0,013~; 0,029] \\
+\textbf{panneau} & 0,653 & 0,698 & 0,680 & \textbf{+0,027 [0,009~; 0,044]} \\
+\textbf{vélo} & 0,691 & 0,713 & 0,718 & \textbf{+0,027 [0,016~; 0,038]} \\
+\bottomrule
+\end{tabular}
+\caption{IoU par classe et écart EoMT $-$ baseline (bootstrap apparié).}
+\label{tab:classes}
+\end{table}
+
+\textbf{Par classe} (tableau~\ref{tab:classes}). Huit classes sur neuf progressent significativement. Les
+gains les plus nets portent sur le fond, très hétérogène (+0,072), et sur les trois petites classes~:
+personnes (+0,042), panneaux et vélos (+0,027)~: l'hypothèse du plan prévisionnel est confirmée. Seul le
+ciel recule légèrement ($-$0,011), une grande zone homogène déjà très bien traitée. Sur les panneaux,
+Mask2Former reste meilleur qu'EoMT ($-$0,019 [$-$0,031~; $-$0,006])~; une explication possible, non
+vérifiée, est le pré-entraînement COCO d'EoMT, sans classe de panneau générique, face à ADE20K.
+
+\textbf{Confusions} (figure~\ref{fig:conf}). La matrice de confusion montre d'où vient le gain.
+Le principal progrès d'EoMT porte sur le fond~: 91\,\% de ses pixels sont bien classés contre 82\,\% pour la
+baseline, qui en attribuait à tort à la route ($-$5,1 points) et aux bâtiments ($-$3,2). Pour les petites
+classes, la matrice normalisée par classe réelle donne le \emph{rappel}~: il augmente un peu, surtout parce
+que les panneaux sont moins souvent pris pour des bâtiments ($-$4,4 points)~; la confusion avec le fond
+reste au niveau de la baseline (10\,\% des pixels de vélo, 11\,\% des pixels de panneau, 6\,\% des pixels
+de personne). La même matrice normalisée par classe prédite donne la \emph{précision} (faux positifs)~:
+
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Rappel} & \multicolumn{2}{c}{Précision}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+ & baseline & EoMT & baseline & EoMT\\
+\midrule
+personne & 0,865 & 0,875 & 0,821 & \textbf{0,865}\\
+panneau & 0,747 & \textbf{0,781} & 0,838 & 0,840\\
+vélo & 0,818 & \textbf{0,838} & 0,816 & \textbf{0,834}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Le gain d'IoU n'a donc pas la même origine selon la classe~: pour les personnes, surtout moins de faux
+positifs (les pixels de fond prédits «~personne~» passent de 9,7\,\% à 6,7\,\% des prédictions
+«~personne~»)~; pour les panneaux, un meilleur rappel~; pour les vélos, les deux.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/confusions.png}
+\caption{Matrice de confusion d'EoMT, normalisée par classe réelle, et différence avec la baseline
+(bleu~: plus de pixels dans cette case pour EoMT~; orange~: moins). 500 images de validation.}
+\label{fig:conf}
+\end{figure}
+
+\textbf{Vitesse.} Sur GPU en bf16, EoMT est \textbf{2,5 fois plus rapide que Mask2Former} (43,1 contre
+105,8\,ms) pour la même précision. Cela va dans le sens de l'article, qui compare toutefois EoMT et
+Mask2Former sur un même ViT, alors qu'ici les encodeurs et la taille des modèles diffèrent. La baseline
+reste 2,3 fois plus rapide qu'EoMT. L'avantage dépend du GPU et de la demi-précision~: en fp32 sur GPU,
+EoMT et Mask2Former prennent tous deux 139\,ms~; sur CPU, EoMT devient même plus lent que Mask2Former
+(4,1 contre 3,2\,s), et que la baseline (1,6\,s).
+
+\textbf{Fiabilité.} (1)~\emph{Sélection sur la validation}~: la mIoU de la dernière époque, sans
+sélection, diffère de celle du meilleur point de contrôle de 0 (baseline), 0,0002 (Mask2Former) et 0,0011
+(EoMT)~; l'arrêt anticipé ne s'est jamais déclenché. L'optimisme dû à la sélection est donc négligeable
+devant l'écart de 0,027. (2)~\emph{Reproductibilité}~: les trois modèles ré-entraînés de zéro dans le
+notebook livré obtiennent 0,8152, 0,8402 et 0,8423, soit moins de 0,002 d'écart avec les entraînements de
+référence.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/predictions.png}
+\caption{Trois images de validation. Colonnes~: image, vérité terrain, ResNet50-UNet, Mask2Former, EoMT.
+Les modèles à masques produisent des contours plus nets et moins de taches de fond parasites. Sur une image
+isolée, le classement des modèles peut s'inverser~; les conclusions reposent sur les 500 images et sur le
+bootstrap.}
+\label{fig:pred}
+\end{figure}
+
+\textbf{Conclusion.} Le critère de succès du plan prévisionnel est atteint~: EoMT dépasse la baseline de
+façon statistiquement significative (+0,027 de mIoU), progresse sur les trois petites classes et prédit
+une image en 43\,ms sur GPU en bf16 (seuil fixé~: 100\,ms~; en fp32, 139\,ms, au-dessus du seuil). Il
+égale Mask2Former en étant 2,5 fois plus rapide en bf16.
+Recommandation~: adopter EoMT pour la prochaine version de CityVision, servi sur GPU.
+
+% =====================================================================
+\section{L'analyse de la feature importance globale et locale du nouveau modèle}
+% =====================================================================
+
+\textbf{Pourquoi pas SHAP.} Sur des données tabulaires, SHAP \cite{shap} attribue à chaque variable sa
+valeur de Shapley~: sa contribution moyenne à la prédiction, sur toutes les coalitions de variables. Ici,
+une image compte 524\,288 pixels et le modèle produit autant de prédictions~: le calcul exact est
+impossible, et ses approximations (KernelSHAP sur des superpixels) demandent des milliers de passages par
+image et par objet, avec un résultat qui dépend du découpage en superpixels et de la valeur de
+remplacement choisie. On répond donc aux deux mêmes questions --- \emph{de quoi le modèle dépend-il en
+général~?} et \emph{sur quelle zone s'appuie-t-il pour cet objet~?} --- avec deux méthodes standard en
+vision, appliquées à EoMT et, comme référence, à la baseline.
+
+\subsection{Importance globale~: retirer un groupe de caractéristiques}
+
+\textbf{Principe.} C'est l'analogue de l'importance par permutation \cite{breiman}~: on retire une
+caractéristique et on mesure ce que le modèle perd. En vision, on ne retire pas un pixel (sans effet
+mesurable) mais un \emph{groupe} de caractéristiques visuelles, par une transformation $T_G$ appliquée à
+toutes les images de validation. L'importance du groupe $G$ pour la classe $c$ est la baisse d'IoU~:
+\[
+\mathrm{Imp}_c(G)=\mathrm{IoU}_c\big(\mathcal{D}_{\text{val}}\big)-\mathrm{IoU}_c\big(T_G(\mathcal{D}_{\text{val}})\big).
+\]
+Une baisse forte signifie que le modèle a besoin de ce groupe pour reconnaître la classe. Trois groupes
+sont testés~:
+\begin{itemize}
+  \item \textbf{couleur}~: $T_G$ remplace chaque pixel par sa luminance $0{,}299R+0{,}587G+0{,}114B$
+        (image en niveaux de gris)~;
+  \item \textbf{détails fins}~: flou gaussien d'écart-type $\sigma=4$ pixels, qui efface textures et
+        contours fins mais garde formes et couleurs~;
+  \item \textbf{contexte}~: pour la classe $c$, tous les pixels hors de ses pixels réels sont remplacés par
+        la couleur moyenne, $T_G(I)=I\odot\1[y=c]+\mu\,(1-\1[y=c])$, où $\1[y=c]$ vaut 1 sur les pixels
+        annotés $c$ et 0 ailleurs, $\odot$ est le produit pixel par pixel et $\mu$ la couleur moyenne
+        d'ImageNet~; l'IoU de $c$ est mesurée sur les images qui contiennent $c$.
+\end{itemize}
+L'intervalle de confiance de chaque baisse est obtenu par bootstrap apparié sur les images (1\,000
+tirages), comme pour la comparaison des modèles.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{img_note/interp_global.png}
+\caption{Baisse d'IoU par classe quand un groupe de caractéristiques est retiré (barres~: IC à 95\,\%).}
+\label{fig:global}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Détails fins~: la différence majeure.} Sans détails, la baseline perd 0,433 de mIoU en
+        moyenne, EoMT 0,150~: EoMT est près de trois fois moins dépendant de la texture fine et s'appuie
+        davantage sur la forme et la structure d'ensemble. Ses classes les plus sensibles restent les
+        petits objets~: vélo (0,38), panneau (0,30), personne (0,20).
+  \item \textbf{Couleur.} Baisse moyenne de 0,077 pour la baseline contre 0,032 pour EoMT. Pour les deux
+        modèles, la couleur compte surtout pour les panneaux (0,277 et 0,154)~: un panneau se reconnaît
+        d'abord à sa couleur.
+  \item \textbf{Contexte.} Baisse moyenne comparable (0,256 et 0,270) mais répartition différente. EoMT
+        reconnaît les grandes classes isolées bien mieux que la baseline (bâtiment~: 0,017 contre 0,216~;
+        route~: 0,22 contre 0,44) et les personnes même sans contexte (baisse de $-$0,021, c'est-à-dire une légère hausse de l'IoU). En revanche, il dépend
+        plus du contexte pour les vélos (0,68 contre 0,41) et les panneaux (0,24 contre 0,14)~: un vélo
+        isolé, sans route ni cycliste autour, lui est plus difficile à reconnaître.
+\end{itemize}
+
+\textbf{Précautions.} Les images modifiées sortent de la distribution d'entraînement~: une partie de la
+baisse vient de ce décalage, pour les deux modèles. Le test «~sans contexte~» donne au modèle la
+silhouette exacte de l'objet, issue de la vérité terrain. Ces résultats comparent des dépendances~; ils
+ne prouvent pas de causalité au niveau de l'objet.
+
+\subsection{Importance locale~: où regarde le modèle pour un objet donné}
+
+On choisit trois objets des petites classes (une personne, un panneau, un vélo)~; soit $R$ l'ensemble
+de leurs pixels réels et $s_c(I)=\frac{1}{|R|}\sum_{x\in R}p_c(x)$ le score moyen de leur classe $c$.
+Deux cartes d'importance sont calculées.
+
+\textbf{Occlusion} \cite{zeiler}, pour les deux modèles. Un carré de $32\times32$ pixels, rempli de la
+couleur moyenne, parcourt l'image par pas de 16 pixels~; pour chaque position $u$,
+\[
+\mathrm{Imp}(u)=s_c(I)-s_c\big(I\text{ avec le carré }u\text{ masqué}\big),
+\]
+et l'importance d'un pixel est la moyenne sur les carrés qui le couvrent. C'est la contribution d'une zone
+quand toutes les autres sont présentes, l'un des termes que moyenne la valeur de Shapley~: une mesure
+causale, mais qui ignore les interactions entre zones.
+
+\textbf{Attention de la requête}, propre à EoMT. On retient la requête qui produit l'objet,
+$q^\star=\argmax_q\,p_q(c)\cdot\frac{1}{|R|}\sum_{x\in R}\sigma(m_q(x))$, et sa ligne d'attention vers
+les 2\,048 patchs dans le dernier bloc, moyennée sur les 12 têtes. Elle montre où la requête «~regarde~»,
+sans prouver que cette zone est décisive.
+
+\textbf{Lecture.} Pour chaque carte, on donne la part de l'importance (positive) située dans l'objet. Une
+carte uniforme y mettrait la part de l'objet dans l'image, ici 0,3 à 0,4\,\%~: le rapport entre les deux
+mesure la concentration sur l'objet.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{img_note/interp_local_3col.png}
+\caption{Importance locale pour trois objets (contour). Pour chaque objet~: image, prédiction et
+attention de la requête EoMT, puis cartes d'occlusion d'EoMT et de la baseline (même échelle). Orange~:
+importance~; les pourcentages donnent la part de l'importance située dans l'objet.}
+\label{fig:local}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{L'attention des requêtes est ciblée.} L'objet ne couvre que 0,3 à 0,4\,\% de l'image,
+        mais reçoit 6 à 19\,\% de l'attention de sa requête, soit 19 à 49 fois plus qu'une répartition
+        uniforme~: chaque requête «~regarde~» bien son objet.
+  \item \textbf{Personne~:} les deux modèles s'appuient sur l'objet lui-même (44\,\% de l'importance
+        d'occlusion dans l'objet), avec une baisse maximale identique (0,43 et 0,44).
+  \item \textbf{Panneau~:} masquer un carré de 32 pixels ne change presque rien pour EoMT (baisse
+        maximale 0,03) mais fait perdre 0,22 à la baseline~: illustration locale de la robustesse
+        observée globalement.
+  \item \textbf{Vélo, cas d'erreur~:} sur la région annotée (le cadre), le score moyen de la classe vélo
+        n'est que de 0,13 pour EoMT, contre 0,99 pour la baseline~: EoMT segmente les roues mais pas le
+        cadre. Masquer certains carrés suffit à faire tomber ce score presque à zéro (baisse maximale de
+        0,13, égale au score lui-même), mais ces carrés sont presque tous hors de la région annotée (1\,\%
+        de l'importance à l'intérieur), autour des roues. Ce cas illustre la faiblesse restante sur les
+        petits objets fins.
+\end{itemize}
+
+% =====================================================================
+\section{Les limites et les améliorations possibles}
+% =====================================================================
+
+\textbf{Limites de la méthode.}
+\begin{itemize}
+  \item \textbf{Dépendance au pré-entraînement~:} sans ViT pré-entraîné à grande échelle, aucun décodeur
+        ne compense~; les auteurs le soulignent \cite{eomt}.
+  \item \textbf{Modèle lourd et coût quadratique~:} 94\,M paramètres (baseline~: 41\,M)~; en pleine
+        résolution, quatre fois plus de patchs et environ seize fois plus de calcul d'attention.
+  \item \textbf{Vitesse seulement sur GPU en bf16~:} en fp32, EoMT n'est pas plus rapide que Mask2Former
+        (139\,ms chacun)~; sur CPU, il est le plus lent des trois (4,1\,s contre 3,2\,s pour Mask2Former et
+        1,6\,s pour la baseline).
+  \item \textbf{Petits objets fins encore faibles~:} panneaux 0,680, vélos 0,718~; dépendance au contexte
+        pour les vélos (section~5).
+\end{itemize}
+
+\textbf{Limites de l'étude.} Une seule exécution d'entraînement par modèle (le bootstrap ne couvre que la
+variance d'évaluation)~; la validation sert aussi à la sélection (effet mesuré négligeable)~; aucune
+augmentation de données, avec un sur-apprentissage modéré (écart entraînement $-$ validation de +0,055
+à +0,083 en fin d'entraînement)~; points de départ pré-entraînés différents, inhérents à chaque méthode.
+Surtout, entre la baseline et les modèles à masques, formulation, encodeur et pré-entraînement changent
+ensemble~: le gain ne peut pas être attribué à la seule formulation par masques. Le séparer demanderait,
+par exemple, un Mask2Former à encodeur ResNet-50 pré-entraîné sur ImageNet seul.
+
+\textbf{Améliorations pour gagner en performance.}
+\begin{itemize}
+  \item \textbf{Résolution native $1024\times2048$}~: levier attendu pour les petits objets. Indication
+        seulement~: le Mask2Former officiel entraîné sur Cityscapes (19 classes, en $1024\times2048$),
+        évalué sur 10 images avec nos 9 classes, passe de 0,708 à 0,742 de mIoU quand on l'utilise en
+        pleine résolution~; ce modèle ayant été entraîné à cette résolution, le test n'est ni significatif
+        ni directement transposable.
+  \item \textbf{Augmentation de données} de l'article (changements d'échelle, recadrages, retournements),
+        contre le sur-apprentissage~; entraînement plus long (20 époques ici)~; ViT-L sur un GPU plus grand.
+  \item \textbf{Sans ré-entraînement}~: augmentation au moment du test (retournement, multi-échelle).
+  \item \textbf{Déploiement}~: servir EoMT par l'API sur GPU~; quantification ou distillation pour le CPU.
+\end{itemize}
+
+\textbf{Améliorations pour gagner en interprétabilité.} Suivre l'attention de toutes les requêtes et de
+tous les blocs (et non du dernier seul)~; remplacer l'occlusion par des attributions plus fines
+(gradients intégrés)~; relier les dépendances au contexte des vélos à des augmentations ciblées
+(objets collés sur d'autres fonds)~; plusieurs entraînements par modèle pour séparer variance et effet
+réel.
+
+% =====================================================================
+\begingroup
+\renewcommand{\section}[2]{\subsection*{#2}}
+\small
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}
+\bibitem{eomt} T.~Kerssies, N.~Cavagnero, A.~Hermans, N.~Norouzi, G.~Averta, B.~Leibe, G.~Dubbelman,
+  D.~de~Geus, \emph{Your ViT is Secretly an Image Segmentation Model}, CVPR 2025.
+  \href{https://arxiv.org/abs/2503.19108}{arXiv:2503.19108}~; code \url{https://github.com/tue-mps/eomt}.
+\bibitem{m2f} B.~Cheng, I.~Misra, A.~G.~Schwing, A.~Kirillov, R.~Girdhar, \emph{Masked-attention Mask
+  Transformer for Universal Image Segmentation}, CVPR 2022.
+  \href{https://arxiv.org/abs/2112.01527}{arXiv:2112.01527}.
+\bibitem{cityscapes} M.~Cordts et al., \emph{The Cityscapes Dataset for Semantic Urban Scene
+  Understanding}, CVPR 2016. \href{https://arxiv.org/abs/1604.01685}{arXiv:1604.01685}.
+\bibitem{dinov2} M.~Oquab et al., \emph{DINOv2: Learning Robust Visual Features without Supervision},
+  2023. \href{https://arxiv.org/abs/2304.07193}{arXiv:2304.07193}.
+\bibitem{kuhn} H.~W.~Kuhn, \emph{The Hungarian Method for the Assignment Problem}, Naval Research
+  Logistics Quarterly, 2(1--2), 1955.
+\bibitem{shap} S.~M.~Lundberg, S.-I.~Lee, \emph{A Unified Approach to Interpreting Model Predictions},
+  NeurIPS 2017. \href{https://arxiv.org/abs/1705.07874}{arXiv:1705.07874}.
+\bibitem{breiman} L.~Breiman, \emph{Random Forests}, Machine Learning, 45(1), 5--32, 2001.
+\bibitem{zeiler} M.~D.~Zeiler, R.~Fergus, \emph{Visualizing and Understanding Convolutional Networks},
+  ECCV 2014. \href{https://arxiv.org/abs/1311.2901}{arXiv:1311.2901}.
+\end{thebibliography}
+\endgroup
+
+% =====================================================================
+\subsection*{Annexe~: notations}
+% =====================================================================
+
+{\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}[t]{@{}>{$}l<{$}>{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+\multicolumn{1}{@{}l}{Symbole} & Signification \\
+\midrule
+I & image d'entrée ($512\times1024$, RGB) \\
+x & un pixel de l'image \\
+y,\ y(x) & vérité terrain~: classe réelle de chaque pixel \\
+\hat y(x) & classe prédite pour le pixel $x$ \\
+c & une classe parmi les 9 \\
+p_c(x) & probabilité de la classe $c$ au pixel $x$ \\
+\1[\cdot] & indicatrice~: 1 si la condition est vraie, 0 sinon \\
+N & nombre de requêtes (100 ou 200) \\
+q,\ n & indice d'une requête \\
+\bm p_q & distribution de la requête $q$ sur les classes et $\varnothing$ \\
+m_q & masque de la requête $q$, en logits \\
+\varnothing & classe «~aucun objet~» \\
+\sigma(\cdot) & sigmoïde, $1/(1+e^{-z})$~: logit $\to$ probabilité \\
+S_c(x) & score de la classe $c$, somme des masques pondérés \\
+K & nombre de classes présentes dans l'image \\
+(c_j, g_j) & $j$-ième classe présente et son masque binaire réel \\
+\mathcal{G}(y) & ensemble de ces paires (cibles) \\
+\hat\sigma & appariement optimal requêtes $\leftrightarrow$ masques réels \\
+\BCE,\ \mathrm{Dice} & erreurs de masque (entropie binaire, Dice) \\
+\bottomrule
+\end{tabular}\hfill
+\begin{tabular}[t]{@{}>{$}l<{$}>{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+\multicolumn{1}{@{}l}{Symbole} & Signification \\
+\midrule
+X_l & représentations des requêtes après la couche $l$ \\
+Q_l,K_l,V_l & requêtes, clés et valeurs de l'attention \\
+d & dimension des vecteurs dans l'attention \\
+\mathcal{M}_{l-1} & masque d'attention ($0$ ou $-\infty$) \\
+\bm q_n,\ W & jeton de la requête $n$, couche de classification \\
+T,\ \mathcal{U} & jetons des patchs, remontée au quart de la résolution \\
+P_b(t) & probabilité d'appliquer le masque au bloc $b$, au pas $t$ \\
+t^{s}_b,\ t^{e}_b & pas de début et de fin du retrait pour le bloc $b$ \\
+N_{ij} & pixels de classe réelle $i$ prédits $j$ (confusion) \\
+\mathrm{IoU}_c,\ \mathrm{mIoU} & intersection sur union, et sa moyenne \\
+\mathcal{D}_{\text{val}} & les 500 images de validation \\
+T_G & transformation qui retire le groupe $G$ \\
+\mathrm{Imp}_c(G) & baisse d'IoU de $c$ quand $G$ est retiré \\
+\mu & couleur moyenne (ImageNet) \\
+\odot & produit pixel par pixel \\
+R & pixels réels de l'objet étudié \\
+s_c(I) & score moyen de la classe $c$ sur $R$ \\
+u,\ \mathrm{Imp}(u) & position du carré masqué, baisse du score \\
+q^\star & requête qui produit l'objet étudié \\
+\bottomrule
+\end{tabular}
+}
+
+{\small Attention~: $\sigma$ désigne la sigmoïde, $\hat\sigma$ l'appariement, et «~$\sigma=4$~» l'écart-type du
+flou gaussien (section~5.1).\par}
+
+\end{document}

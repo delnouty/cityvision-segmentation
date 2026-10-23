@@ -498,7 +498,7 @@ ciel & 0,918 & 0,912 & 0,907 & $-$0,011\\
 \end{frame}
 
 %==============================================================
-\begin{frame}{Même précision, 2,4\,$\times$ plus rapide}
+\begin{frame}{Même précision, 2,5\,$\times$ plus rapide}
 \framesubtitle{Résultats · vitesse}
 \setsource{seuls les rapports entre modèles se transposent à un autre matériel}
 \vspace{1mm}
@@ -513,11 +513,11 @@ ciel & 0,918 & 0,912 & 0,907 & $-$0,011\\
 \end{tikzpicture}\par\vspace{3mm}
 \begin{columns}[T,onlytextwidth]
 \column{0.485\textwidth}
-\begin{card}\cardtitle{Le compromis}\soft{EoMT~: même précision que Mask2Former, 2,4\,$\times$ plus rapide. La baseline reste 2\,$\times$ plus rapide qu'EoMT, pour 0,027 de mIoU en moins.}\end{card}
+\begin{card}\cardtitle{Le compromis}\soft{EoMT~: même précision que Mask2Former, 2,5\,$\times$ plus rapide en bf16. La baseline reste 2,3\,$\times$ plus rapide qu'EoMT, pour 0,027 de mIoU en moins.}\end{card}
 \column{0.485\textwidth}
-\begin{card}\cardtitle{Sur CPU (cloud)}\soft{Sans GPU ni bf16, l'avantage d'EoMT disparaît~: environ 1,6~s, 3,2~s et 4,1~s par image sur 2~CPU.}\end{card}
+\begin{card}\cardtitle{Sur CPU (cloud)}\soft{Sans GPU ni bf16, l'avantage s'inverse~: environ 1,6~s, 3,2~s et 4,1~s par image sur 2~CPU, EoMT est le plus lent.}\end{card}
 \end{columns}
-\note{(≈ 45 s) Côté vitesse, sur mon GPU en précision bf16~: 19 millisecondes pour la baseline, 106 pour Mask2Former, 43 pour EoMT. EoMT atteint la précision de Mask2Former en étant 2,4 fois plus rapide, ce qui confirme l'argument de l'article sur un autre jeu et une autre résolution. Deux nuances~: la baseline reste deux fois plus rapide qu'EoMT~; et sur CPU, comme sur le dashboard gratuit, l'avantage disparaît car il repose sur les c\oe urs tensoriels du GPU en demi-précision.}
+\note{(≈ 45 s) Côté vitesse, sur mon GPU en précision bf16~: 19 millisecondes pour la baseline, 106 pour Mask2Former, 43 pour EoMT. EoMT atteint la précision de Mask2Former en étant 2,5 fois plus rapide, ce qui va dans le sens de l'article~; l'article compare toutefois les deux sur un même ViT, alors qu'ici encodeurs et tailles diffèrent. Deux nuances~: la baseline reste 2,3 fois plus rapide qu'EoMT~; et l'avantage repose sur les c\oe urs tensoriels du GPU en demi-précision~: en fp32, EoMT et Mask2Former prennent 139~ms chacun, et sur CPU, comme sur le dashboard gratuit, EoMT devient même le plus lent.}
 \end{frame}
 
 %==============================================================
@@ -581,20 +581,20 @@ EoMT & 0,8423 & 0,8426\\
 \item \textbf{Dépend du pré-entraînement}~: sans ViT pré-entraîné (DINOv2), aucun décodeur ne compense
 \item \textbf{Lourd}~: 94\,M paramètres (baseline 41\,M)
 \item \textbf{Coût quadratique}~: en pleine résolution, 4\,$\times$ plus de patchs, $\approx$\,16\,$\times$ plus d'attention
-\item \textbf{Rapide seulement sur GPU}~: sur CPU, 4,1~s contre 1,6~s (baseline)
+\item \textbf{Rapide seulement sur GPU en bf16}~: sur CPU, 4,1~s (Mask2Former 3,2~s, baseline 1,6~s)
 \item \textbf{Petits objets}~: panneaux 0,680, vélos 0,718~; panneaux sous Mask2Former (COCO~? hypothèse)
 \end{itemize}\end{card}
 \column{0.485\textwidth}
 \begin{card}[equal height group=meth]\cardtitle{Pistes d'amélioration}
 \begin{itemize}\small\color{bodyc}\setlength{\itemsep}{0.8mm}
-\item \textbf{Résolution native}~: un Mask2Former Cityscapes passe de 0,708 à 0,742 (test sur 10 images)
+\item \textbf{Résolution native}~: piste à tester (indice seulement~: 0,708 $\rightarrow$ 0,742, Mask2Former officiel, 10 images)
 \item \textbf{Augmentation} de l'article~: échelles, recadrages, retournements
 \item \textbf{Plus long}~: 20 époques seulement ici
 \item \textbf{ViT-L} au lieu de ViT-B (GPU plus grand)
 \item \textbf{Sans ré-entraîner}~: augmentation au test (retournement, multi-échelle)
 \end{itemize}\end{card}
 \end{columns}
-\note{(≈ 45 s) Les limites de la méthode elle-même. EoMT supprime le décodeur et s'appuie entièrement sur un ViT pré-entraîné à grande échelle~: sans un tel point de départ, la méthode perd son intérêt. Le modèle est lourd, 94 millions de paramètres. L'attention est quadratique en nombre de tokens~: en pleine résolution, quatre fois plus de patchs, environ seize fois plus de calcul d'attention. La vitesse n'existe que sur GPU en demi-précision. Et les petits objets restent les plus faibles~; sur les panneaux, EoMT est sous Mask2Former, sans doute à cause du pré-entraînement COCO, mais c'est une hypothèse. Pistes~: la résolution native, qui est le levier principal pour les petits objets, notre test préalable le montre~; l'augmentation de données de l'article~; un entraînement plus long~; un ViT plus grand~; et, sans ré-entraîner, l'augmentation au moment du test.}
+\note{(≈ 45 s) Les limites de la méthode elle-même. EoMT supprime le décodeur et s'appuie entièrement sur un ViT pré-entraîné à grande échelle~: sans un tel point de départ, la méthode perd son intérêt. Le modèle est lourd, 94 millions de paramètres. L'attention est quadratique en nombre de tokens~: en pleine résolution, quatre fois plus de patchs, environ seize fois plus de calcul d'attention. La vitesse n'existe que sur GPU en demi-précision. Et les petits objets restent les plus faibles~; sur les panneaux, EoMT est sous Mask2Former, sans doute à cause du pré-entraînement COCO, mais c'est une hypothèse. Pistes~: la résolution native, levier attendu pour les petits objets~; un premier indice sur 10 images avec le Mask2Former officiel, mais ce modèle était entraîné en pleine résolution, donc ce n'est pas une preuve~; l'augmentation de données de l'article~; un entraînement plus long~; un ViT plus grand~; et, sans ré-entraîner, l'augmentation au moment du test.}
 \end{frame}
 
 %==============================================================
@@ -606,9 +606,9 @@ EoMT & 0,8423 & 0,8426\\
 \begin{card}[equal height group=lim]\cardtitle{Limites}
 \begin{itemize}\color{bodyc}\setlength{\itemsep}{1.2mm}
 \item La validation sert à choisir l'époque et à mesurer~: scores un peu optimistes, pour les trois modèles
-\item Pas d'augmentation de données~: sur-apprentissage modéré (écart train $-$ validation de +0,06 à +0,08)
-\item Points de départ pré-entraînés différents d'un modèle à l'autre
-\item Sans GPU, EoMT perd son avantage de vitesse
+\item Pas d'augmentation de données~: sur-apprentissage modéré (écart train $-$ validation de +0,055 à +0,083)
+\item Masques et modèle entièrement pré-entraîné changent ensemble~: le gain ne s'attribue pas aux seuls masques
+\item Sans GPU ni bf16, EoMT perd son avantage de vitesse
 \end{itemize}\end{card}
 \column{0.485\textwidth}
 \begin{card}[equal height group=lim]\cardtitle{Suites proposées}
@@ -619,7 +619,7 @@ EoMT & 0,8423 & 0,8426\\
 \item Évaluer sur le jeu de test officiel via le serveur Cityscapes
 \end{itemize}\end{card}
 \end{columns}
-\note{(≈ 45 s) Les limites de l'étude, honnêtement. La validation sert à la fois à choisir la meilleure époque et à mesurer~: scores légèrement optimistes, mais de la même façon pour les trois modèles. Aucun modèle n'a d'augmentation de données, et les transformers sur-apprennent un peu. Les points de départ pré-entraînés diffèrent, c'est inhérent à chaque méthode. Et sans GPU, l'avantage de vitesse d'EoMT disparaît. Suites naturelles~: plusieurs entraînements par modèle pour mesurer la variance, servir EoMT par l'API sur une machine GPU, quantifier le modèle pour le CPU, et évaluer sur le jeu de test officiel.}
+\note{(≈ 45 s) Les limites de l'étude, honnêtement. La validation sert à la fois à choisir la meilleure époque et à mesurer~: scores légèrement optimistes, mais de la même façon pour les trois modèles. Aucun modèle n'a d'augmentation de données, et les transformers sur-apprennent un peu. Surtout, entre la baseline et les modèles à masques, trois choses changent ensemble~: la formulation par masques, l'encodeur et le pré-entraînement du modèle entier~; on ne peut donc pas attribuer le gain aux seuls masques. Il faudrait par exemple un Mask2Former à encodeur ResNet-50 pré-entraîné sur ImageNet seul. Et sans GPU ni bf16, l'avantage de vitesse d'EoMT disparaît. Suites naturelles~: plusieurs entraînements par modèle pour mesurer la variance, servir EoMT par l'API sur une machine GPU, quantifier le modèle pour le CPU, et évaluer sur le jeu de test officiel.}
 \end{frame}
 
 %==============================================================
@@ -658,13 +658,13 @@ EoMT & 0,8423 & 0,8426\\
 \column{0.31\textwidth}
 \begin{statbox}[cvgreen]{\fontsize{20}{22}\selectfont\bfseries\color{paper}+0,027}\par{\color{paleblue}de mIoU sur la baseline, significatif}\end{statbox}
 \column{0.31\textwidth}
-\begin{statbox}[cvgreen]{\fontsize{20}{22}\selectfont\bfseries\color{paper}2,4\,$\times$}\par{\color{paleblue}plus rapide que Mask2Former sur GPU}\end{statbox}
+\begin{statbox}[cvgreen]{\fontsize{20}{22}\selectfont\bfseries\color{paper}2,5\,$\times$}\par{\color{paleblue}plus rapide que Mask2Former sur GPU (bf16)}\end{statbox}
 \column{0.31\textwidth}
 \begin{statbox}[cvgreen]{\fontsize{20}{22}\selectfont\bfseries\color{paper}$-$15~\%}\par{\color{paleblue}d'erreur restante (1 $-$ mIoU)}\end{statbox}
 \end{columns}
 \vspace{9mm}
 {\fontsize{14}{17}\selectfont\bfseries\color{mint}Merci. Questions~?}
-\note{(≈ 30 s) Pour conclure~: EoMT, un modèle de 2025, améliore la baseline de 2,7 points de mIoU, de façon statistiquement significative~: 15~\% de l'erreur restante en moins, davantage sur les classes difficiles. Il égale Mask2Former en précision tout en étant 2,4 fois plus rapide sur GPU. Un ré-entraînement complet reproduit ces résultats à moins de 0,002 près. Recommandation~: adopter EoMT pour la prochaine version de CityVision, servi sur GPU, avec de l'augmentation de données. Merci, je suis prête pour vos questions.}
+\note{(≈ 30 s) Pour conclure~: EoMT, un modèle de 2025, améliore la baseline de 2,7 points de mIoU, de façon statistiquement significative~: 15~\% de l'erreur restante en moins, davantage sur les classes difficiles. Il égale Mask2Former en précision tout en étant 2,5 fois plus rapide sur GPU en demi-précision. Un ré-entraînement complet reproduit ces résultats à moins de 0,002 près. Recommandation~: adopter EoMT pour la prochaine version de CityVision, servi sur GPU, avec de l'augmentation de données. Merci, je réponds volontiers à vos questions.}
 \end{frame}
 }
 

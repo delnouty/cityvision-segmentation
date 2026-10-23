@@ -45,7 +45,7 @@ Trois : il est simple et rapide. EoMT montre qu'un Vision Transformer seul suffi
 
 Quatre : c'est faisable. Le code officiel est sous licence MIT, intégré à Hugging Face, avec des poids pré-entraînés.
 
-Comme étape intermédiaire, j'ai aussi entraîné Mask2Former, de 2022, dont EoMT est une simplification. Cela permet de séparer ce qu'apporte le paradigme des masques, et ce qu'apporte EoMT lui-même.
+Comme étape intermédiaire, j'ai aussi entraîné Mask2Former, de 2022, dont EoMT est une simplification. Il permet de mesurer ce qu'apporte EoMT par rapport à un modèle à masques classique, à précision égale.
 
 *Cumul : 3:30*
 
@@ -155,13 +155,13 @@ Huit classes sur neuf progressent. La seule baisse est le ciel, une grande zone 
 
 *Cumul : 10:45*
 
-### 15. Même précision, 2,4 × plus rapide · 0:35
+### 15. Même précision, 2,5 × plus rapide · 0:35
 
 Côté vitesse, sur mon GPU en demi-précision : 19 millisecondes par image pour la baseline, 106 pour Mask2Former, 43 pour EoMT.
 
-EoMT atteint la précision de Mask2Former en étant 2,4 fois plus rapide. Cela confirme l'argument de l'article, sur un autre jeu et une autre résolution.
+EoMT atteint la précision de Mask2Former en étant 2,5 fois plus rapide. Cela va dans le sens de l'article, même si l'article compare les deux sur un même ViT, alors qu'ici les encodeurs diffèrent.
 
-Deux nuances. La baseline reste deux fois plus rapide qu'EoMT. Et sur CPU, comme sur le dashboard gratuit, l'avantage disparaît : il repose sur les cœurs tensoriels du GPU.
+Deux nuances. La baseline reste 2,3 fois plus rapide qu'EoMT. Et l'avantage repose sur les cœurs tensoriels du GPU en demi-précision : sur CPU, comme sur le dashboard gratuit, EoMT devient même le plus lent des trois.
 
 *Cumul : 11:20*
 
@@ -187,7 +187,7 @@ Les limites de la méthode elle-même.
 
 EoMT supprime le décodeur et repose entièrement sur un ViT pré-entraîné à grande échelle. Sans un tel point de départ, il n'y a rien pour compenser. Le modèle est lourd : 94 millions de paramètres, contre 41 pour la baseline. L'attention est quadratique : en pleine résolution, il y aurait quatre fois plus de patchs, et environ seize fois plus de calcul d'attention. Sa vitesse n'existe que sur GPU. Et les petits objets restent les plus faibles ; sur les panneaux, je suppose que le pré-entraînement COCO joue, mais c'est une hypothèse.
 
-Les pistes : d'abord la résolution native, le levier principal pour les petits objets. Un test préalable avec un Mask2Former entraîné sur Cityscapes passe de 0,708 à 0,742 sur dix images. Ensuite, l'augmentation de données de l'article, un entraînement plus long, un ViT plus grand. Et, sans ré-entraîner, l'augmentation au moment du test.
+Les pistes : d'abord la résolution native, le levier attendu pour les petits objets. Un premier indice, sur dix images avec le Mask2Former officiel : 0,708 puis 0,742 en pleine résolution ; mais ce modèle était entraîné en pleine résolution, ce n'est donc pas une preuve. Ensuite, l'augmentation de données de l'article, un entraînement plus long, un ViT plus grand. Et, sans ré-entraîner, l'augmentation au moment du test.
 
 *Cumul : 13:10*
 
@@ -225,7 +225,7 @@ Le dashboard suit les critères WCAG : chaque image a un texte alternatif, chaqu
 
 ### 21. Conclusion · 0:30
 
-Pour conclure. EoMT, un modèle de 2025, bat la baseline de 2,7 points de mIoU, de façon statistiquement significative : 15 % de l'erreur restante en moins, et davantage sur les classes difficiles. Il égale Mask2Former en précision, en étant 2,4 fois plus rapide sur GPU.
+Pour conclure. EoMT, un modèle de 2025, bat la baseline de 2,7 points de mIoU, de façon statistiquement significative : 15 % de l'erreur restante en moins, et davantage sur les classes difficiles. Il égale Mask2Former en précision, en étant 2,5 fois plus rapide sur GPU, en demi-précision.
 
 Ma recommandation : adopter EoMT pour la prochaine version de CityVision, servi sur GPU, avec de l'augmentation de données et la résolution native.
 
@@ -241,7 +241,7 @@ Merci. Je suis à votre disposition pour les questions.
 À 0,82 de mIoU, chaque point coûte cher. EoMT supprime 15 % de l'erreur restante, 29 % sur le fond, et le bootstrap montre que le gain est toujours positif (intervalle à 95 % : 0,022 à 0,032).
 
 **Pourquoi EoMT plutôt que Mask2Former, puisqu'ils sont à égalité ?**
-Même précision, mais 2,4 fois plus rapide sur GPU (43 ms contre 106 ms), et une architecture plus simple : un seul ViT, sans décodeur.
+Même précision, mais 2,5 fois plus rapide sur GPU en bf16 (43 ms contre 106 ms), et une architecture plus simple : un seul ViT, sans décodeur.
 
 **La comparaison est-elle équitable, avec des pré-entraînements différents ?**
 Tout ce qui pouvait être identique l'est : données, résolution, échantillonneur, budget, métrique, code d'évaluation. Aucun modèle n'avait vu Cityscapes. Le pré-entraînement fait partie de chaque méthode.

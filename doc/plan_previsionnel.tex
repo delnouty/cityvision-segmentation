@@ -1,177 +1,139 @@
-\documentclass[11pt,a4paper]{article}
+\documentclass[10pt,a4paper]{article}
 
-\usepackage[margin=2.4cm]{geometry}
+\usepackage[margin=1.5cm,top=1.3cm,bottom=1.3cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage[french]{babel}
 \usepackage{lmodern}
 \usepackage{enumitem}
 \usepackage{xcolor}
+\usepackage{titlesec}
 \usepackage[colorlinks=true,urlcolor=blue,linkcolor=black,citecolor=black]{hyperref}
-\usepackage{parskip}
 
-\setlist{leftmargin=1.5em,itemsep=2pt,topsep=4pt}
-
-\title{\textbf{CityVision --- Plan prévisionnel}\\[2pt]
-\large Preuve de concept : segmentation sémantique de scènes urbaines\\
-avec un modèle récent (EoMT)}
-\author{Darya Filatova}
-\date{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.5pt}
+\setlist{leftmargin=1.3em,itemsep=1pt,topsep=2pt,parsep=0pt}
+\titleformat{\section}{\fontsize{11.5}{13}\selectfont\bfseries}{}{0pt}{}
+\titlespacing*{\section}{0pt}{4pt}{1pt}
+\titleformat{\subsection}{\normalsize\bfseries}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{3pt}{1pt}
+\pagestyle{empty}
 
 \begin{document}
 \sloppy
-\maketitle
+\fontsize{9.6}{11.3}\selectfont
+
+{\Large\bfseries Plan prévisionnel}\hfill{\small Darya Filatova \textperiodcentered\ CityVision}\par
+\vspace{1pt}
+{\small Preuve de concept~: segmentation sémantique de scènes urbaines avec EoMT}\par
+
+% =====================================================================
+\section*{Objectif et contexte}
+% =====================================================================
+
+Attribuer une classe à chaque pixel d'une image (segmentation sémantique)~: c'est la base de la perception
+des véhicules autonomes et des systèmes d'aide à la conduite, qui doivent localiser précisément route,
+piétons et panneaux, idéalement en temps réel~; ici, via l'API du projet.
 
 % =====================================================================
 \section*{Dataset retenu}
 % =====================================================================
 
-\textbf{Cityscapes} \cite{cordts2016} : photos de scènes urbaines prises depuis
-un véhicule dans des villes allemandes et voisines, en $2048\times1024$ pixels,
-annotées pixel par pixel.
+\textbf{Cityscapes} \cite{cordts2016}, le jeu de données du projet, sur lequel le modèle actuel a été
+entraîné~: photos de rue prises depuis un véhicule dans des villes principalement allemandes, en
+$2048\times1024$, annotées pixel par pixel. \textbf{2\,975 images d'entraînement} (18 villes) et
+\textbf{500 de validation} (3 villes)~; les labels du test ne sont pas publics.
 
-\begin{itemize}
-  \item \textbf{Découpage :} 2\,975 images d'entraînement (18 villes), 500 de
-        validation (3 villes) et 1\,525 de test, dont les labels ne sont pas
-        publics.
-  \item \textbf{Classes :} pour le projet, les classes Cityscapes sont
-        regroupées en \textbf{9 classes} (fond, route, bâtiment, végétation,
-        ciel, personne, voiture, panneau, vélo).
-  \item \textbf{Résolution :} images ramenées à $512\times1024$.
-  \item \textbf{Déséquilibre :} le jeu est très déséquilibré. Route, fond et
-        bâtiments représentent environ 74\,\% des pixels ; personnes, panneaux
-        et vélos moins de 2\,\% au total, alors que les panneaux apparaissent
-        dans 94\,\% des images.
-\end{itemize}
+Les classes d'origine (\emph{labelIds}) sont regroupées en \textbf{9 classes}~: route (7), bâtiment (11),
+végétation (21), ciel (23), personne (24), voiture (26), panneau (20), vélo (33)~; \textbf{fond} regroupe
+toutes les autres (trottoir, terrain, poteaux, cyclistes, camions, bus, motos\ldots) ainsi que les pixels
+non annotés. Les images sont ramenées à $512\times1024$.
 
-C'est le jeu de données de référence du projet : le modèle actuel (baseline) y
-a été entraîné.
+Le jeu est \textbf{très déséquilibré} (statistiques sur l'ensemble d'entraînement après regroupement)~:
+route, fond et bâtiments couvrent environ 74\,\% des pixels, personnes, panneaux et vélos moins de 2\,\%,
+alors que les panneaux sont présents dans 94\,\% des images.
+
+\textbf{Validation~:} faute de labels de test, les 500 images de validation officielles servent à la fois
+à l'arrêt anticipé et à l'évaluation finale~; l'optimisme de ce choix est contrôlé en comparant la mIoU
+de la meilleure époque à celle de la dernière (sans sélection).
 
 % =====================================================================
 \section*{Modèle envisagé}
 % =====================================================================
 
-\textbf{Algorithme : EoMT} (\emph{Encoder-only Mask Transformer},
-Kerssies et al., CVPR~2025) \cite{kerssies2025vitsecretlyimagesegmentation},
-avec \textbf{Mask2Former} (Cheng et al., CVPR~2022) \cite{cheng2022} comme étape
-intermédiaire.
-
-\subsection*{Objectif et contexte}
-
-La segmentation sémantique, c'est-à-dire attribuer une classe à chaque pixel
-d'une image. C'est la base de la perception visuelle des véhicules autonomes et
-des systèmes d'aide à la conduite, où il faut savoir précisément où sont la
-route, les piétons ou les panneaux, idéalement en temps réel.
+\textbf{EoMT} (\emph{Encoder-only Mask Transformer}, CVPR~2025) \cite{kerssies2025vitsecretlyimagesegmentation},
+avec \textbf{Mask2Former} (CVPR~2022) \cite{cheng2022} comme étape intermédiaire.
 
 \subsection*{Arguments justifiant le choix}
-
 \begin{itemize}
-  \item \textbf{Un changement de paradigme.} La baseline (U-Net + ResNet50)
-        classe chaque pixel indépendamment. Mask2Former puis EoMT prédisent un
-        \textbf{ensemble de masques, chacun associé à une classe}. Cette
-        formulation a donné l'état de l'art à sa publication sur COCO, ADE20K
-        et Cityscapes, en segmentation sémantique, d'instance et panoptique
-        \cite{cheng2022}.
-  \item \textbf{Un gain attendu sur les petits objets.} Chaque masque couvre un
-        objet entier, ce qui devrait aider sur les classes rares de notre jeu
-        (personne, panneau, vélo), là où la baseline est la plus faible.
-  \item \textbf{La simplicité et la vitesse d'EoMT.} EoMT montre qu'un Vision
-        Transformer simple, pré-entraîné à grande échelle (DINOv2), suffit pour
-        segmenter, sans les décodeurs spécialisés de Mask2Former. Les auteurs
-        annoncent une précision comparable aux méthodes de l'état de l'art,
-        jusqu'à \textbf{4$\times$ plus rapide} avec un ViT-L
-        \cite{kerssies2025vitsecretlyimagesegmentation}. C'est un critère
-        important pour une utilisation embarquée ou via une API.
-  \item \textbf{La faisabilité.} Le code officiel est publié sous licence MIT,
-        et les deux modèles sont intégrés à Hugging Face Transformers avec des
-        poids pré-entraînés.
+  \item \textbf{Changement de paradigme.} La baseline (U-Net + ResNet50) classe chaque pixel
+        indépendamment~; Mask2Former puis EoMT prédisent un \textbf{ensemble de masques, chacun avec sa
+        classe}. Cette formulation, généralisée par Mask2Former, a établi l'état de l'art sur COCO, ADE20K
+        et Cityscapes \cite{cheng2022}.
+  \item \textbf{Hypothèse sur les petits objets.} Un masque couvre un objet entier~: on fait l'hypothèse
+        d'un gain sur personnes, panneaux et vélos, les classes les plus faibles de la baseline. La
+        réduction de résolution et la taille des patchs ($16\times16$) peuvent jouer en sens inverse~;
+        c'est l'un des points que la preuve de concept doit trancher.
+  \item \textbf{Simplicité et vitesse.} Un Vision Transformer seul, pré-entraîné à grande échelle
+        (DINOv2), sans décodeur spécialisé~: précision comparable à l'état de l'art, jusqu'à
+        \textbf{4$\times$ plus rapide avec ViT-L}, à condition de disposer d'un modèle suffisamment grand et
+        d'un pré-entraînement étendu \cite{kerssies2025vitsecretlyimagesegmentation}. Le compromis à l'échelle
+        ViT-B, utilisée ici, est donc à mesurer.
+  \item \textbf{Faisabilité.} Code officiel sous licence MIT, modèles intégrés à Hugging Face
+        Transformers avec des poids pré-entraînés.
 \end{itemize}
 
 % =====================================================================
-\section*{Références bibliographiques}
+% Références bibliographiques (titre posé par thebibliography)
 % =====================================================================
 
-\renewcommand{\refname}{\vspace{-2.2em}}
-\begin{thebibliography}{9}
-\bibitem{cheng2022} B.~Cheng, I.~Misra, A.~G.~Schwing, A.~Kirillov,
-  R.~Girdhar, \emph{Masked-attention Mask Transformer for Universal Image
-  Segmentation}, CVPR 2022. arXiv:2112.01527,
-  \url{https://arxiv.org/abs/2112.01527}.\\
-  Cette référence introduit la classification de masques avec attention
-  masquée, base de la méthode.
-\bibitem{kerssies2025vitsecretlyimagesegmentation} T.~Kerssies, N.~Cavagnero,
-  A.~Hermans, N.~Norouzi, G.~Averta, B.~Leibe, G.~Dubbelman, D.~de~Geus,
-  \emph{Your ViT is Secretly an Image Segmentation Model}, 2025.
-  arXiv:2503.19108 [cs.CV], \url{https://arxiv.org/abs/2503.19108}.
-  Code : \url{https://github.com/tue-mps/eomt} (licence MIT).\\
-  C'est l'algorithme mis en œuvre.
-\bibitem{cordts2016} M.~Cordts et al., \emph{The Cityscapes Dataset for
-  Semantic Urban Scene Understanding}, CVPR 2016. arXiv:1604.01685,
-  \url{https://arxiv.org/abs/1604.01685}.\\
-  C'est la référence du jeu de données et de son protocole d'évaluation.
-\end{thebibliography}
-
-\subsection*{Réutilisation de code}
-
-\begin{itemize}
-  \item implémentations Hugging Face Transformers
-        (\texttt{Mask2Former\allowbreak For\allowbreak Universal\allowbreak Segmentation},
-        \texttt{Eomt\allowbreak For\allowbreak Universal\allowbreak Segmentation}) ;
-  \item dépôt officiel EoMT, dont je reprends la recette d'entraînement :
-        décroissance du taux d'apprentissage par couche, \emph{warm-up} en deux
-        temps, \emph{mask annealing}.
-\end{itemize}
-
-L'application est originale : le jeu de données (Cityscapes ramené à
-9 classes, en $512\times1024$), le pipeline de données, l'évaluation et
-l'interface sont propres au projet.
+\renewcommand{\refname}{Références bibliographiques}
+{\footnotesize
+\begin{thebibliography}{9}\setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}
+\bibitem{kerssies2025vitsecretlyimagesegmentation} T.~Kerssies, N.~Cavagnero, A.~Hermans, N.~Norouzi,
+  G.~Averta, B.~Leibe, G.~Dubbelman, D.~de~Geus, \emph{Your ViT is Secretly an Image Segmentation Model},
+  CVPR 2025. \href{https://arxiv.org/abs/2503.19108}{arXiv:2503.19108}~; code
+  \url{https://github.com/tue-mps/eomt} (MIT). \textbf{Algorithme mis en œuvre.}
+\bibitem{cheng2022} B.~Cheng, I.~Misra, A.~G.~Schwing, A.~Kirillov, R.~Girdhar, \emph{Masked-attention
+  Mask Transformer for Universal Image Segmentation}, CVPR 2022.
+  \href{https://arxiv.org/abs/2112.01527}{arXiv:2112.01527}. \textbf{Classification de masques et
+  attention masquée, base d'EoMT.}
+\bibitem{cordts2016} M.~Cordts et al., \emph{The Cityscapes Dataset for Semantic Urban Scene
+  Understanding}, CVPR 2016. \href{https://arxiv.org/abs/1604.01685}{arXiv:1604.01685}. \textbf{Jeu de
+  données et protocole d'évaluation.}
+\end{thebibliography}}
+{\footnotesize\textbf{Code réutilisé~:} Hugging Face Transformers et la recette d'entraînement du dépôt EoMT
+(décroissance du taux d'apprentissage par couche, \emph{warm-up} en deux temps, \emph{mask annealing}).
+Données, pipeline, évaluation et interface sont propres au projet.\par}
 
 % =====================================================================
 \section*{Démarche de test du nouvel algorithme (preuve de concept)}
 % =====================================================================
 
-\subsection*{Baseline}
-
 \begin{itemize}
-  \item le modèle actuel du projet, \textbf{ResNet50-UNet} (encodeur
-        pré-entraîné sur ImageNet) ;
-  \item entraîné 20 époques avec une perte cross-entropie + Dice pondérée ;
-  \item mesuré par la \textbf{mIoU} (moyenne sur les classes de l'IoU,
-        intersection sur union) sur les 500 images de validation.
+  \item \textbf{Baseline~:} le modèle actuel, \textbf{ResNet50-UNet} (encodeur ImageNet, perte
+        cross-entropie + Dice pondérée), mesuré par la \textbf{mIoU} (moyenne sur les classes de
+        l'intersection sur union) sur les 500 images de validation.
+  \item \textbf{Nouvelle méthode~:} Mask2Former (Swin-Tiny, ADE20K), puis EoMT (ViT-B DINOv2, COCO),
+        ré-entraînés sur nos 9 classes \textbf{dans les mêmes conditions que la baseline}~: mêmes images,
+        résolution, échantillonneur pondéré, métrique et budget (20 époques, batch effectif de 4, arrêt
+        anticipé après 5 époques sans progrès). Chaque modèle garde la recette de son article, avec des
+        calendriers (\emph{warm-up}, \emph{mask annealing}) ramenés à ce budget. Aucun point de départ
+        n'a été entraîné sur les annotations de Cityscapes.
+  \item \textbf{Comparaison~:} mIoU et IoU par classe (surtout les petites classes), nombre de
+        paramètres, et \textbf{bootstrap apparié} sur les images de validation (intervalle de confiance à
+        95\,\%), la mIoU étant recalculée à chaque tirage à partir de la matrice de confusion cumulée, pour
+        vérifier que l'écart n'est pas dû au hasard. Mask2Former, étape intermédiaire, partage la
+        formulation par masques d'EoMT avec un autre encodeur.
+  \item \textbf{Temps d'inférence~:} une image $512\times1024$ à la fois, après chauffe, prédiction et
+        post-traitement (carte des classes) inclus~; sur GPU en bf16, et sur CPU dans l'interface
+        déployée.
+  \item \textbf{Interface (Streamlit, déployée sur le cloud)~:} exploration du jeu de données, choix
+        d'une image et d'un modèle puis affichage du masque prédit face au vrai masque, comparaison des
+        trois modèles, critères d'accessibilité WCAG.
+  \item \textbf{Critère de succès~:} EoMT dépasse la mIoU de la baseline de façon statistiquement
+        significative, avec un gain sur au moins deux des trois petites classes, et un temps d'inférence
+        inférieur à 100~ms par image sur GPU.
 \end{itemize}
-
-\subsection*{Mise en œuvre}
-
-\begin{enumerate}
-  \item \textbf{Mask2Former (Swin-Tiny, pré-entraîné sur ADE20K), puis EoMT
-        (ViT-B DINOv2, pré-entraîné sur COCO)}, ré-entraînés sur nos 9 classes
-        \textbf{dans les mêmes conditions que la baseline} : mêmes images, même
-        résolution, même métrique, même budget (20 époques, batch effectif
-        de 4, arrêt anticipé). Chaque modèle garde sa recette d'entraînement
-        publiée. Aucun point de départ n'a vu Cityscapes.
-  \item \textbf{Comparaison :}
-        \begin{itemize}
-          \item mIoU et IoU par classe, en particulier sur les petites classes ;
-          \item temps d'inférence par image et nombre de paramètres ;
-          \item un \textbf{bootstrap apparié} sur les images de validation,
-                pour vérifier que l'écart n'est pas dû au hasard (intervalle de
-                confiance à 95\,\%).
-        \end{itemize}
-  \item \textbf{Interface de démonstration (Streamlit) :}
-        \begin{itemize}
-          \item exploration du jeu de données : comptages, exemples par ville
-                et par classe, transformations d'images ;
-          \item \textbf{choix d'une image et d'un modèle, puis affichage du
-                masque prédit} à côté du vrai masque, avec les scores sur
-                l'image ;
-          \item tableau de comparaison des trois modèles ;
-          \item prise en compte des critères d'accessibilité WCAG essentiels.
-        \end{itemize}
-\end{enumerate}
-
-\subsection*{Critère de succès}
-
-EoMT dépasse la mIoU de la baseline de façon statistiquement significative,
-avec un temps d'inférence compatible avec une utilisation via l'API du projet.
 
 \end{document}
