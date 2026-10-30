@@ -109,7 +109,7 @@
 {\fontsize{28}{31}\selectfont\bfseries\color{paper}Segmenter la ville\\avec EoMT\par}\vspace{5mm}
 {\fontsize{12}{15}\selectfont\color{paleblue}Un modèle récent face à la baseline ResNet50-UNet,\\sur Cityscapes à 9~classes\par}
 \vspace{14mm}
-{\fontsize{9}{11}\selectfont\color{paleblue}Darya Filatova \textperiodcentered\ présentation à Karim \textperiodcentered\ octobre 2026}
+{\fontsize{9}{11}\selectfont\color{paleblue}Darya Filatova \textperiodcentered\ octobre 2026}
 \note{Bonjour Karim. Je vais présenter la preuve de concept menée sur CityVision en trois temps~: d'abord le plan prévisionnel (jeu de données, choix du modèle, sources), ensuite la démarche et les résultats comparés entre le nouvel algorithme et la baseline, enfin une démonstration du dashboard déployé sur le cloud. Durée prévue~: 20 minutes.}
 \end{frame}
 }
@@ -568,6 +568,26 @@ EoMT & 0,8423 & 0,8426\\
 \soft{Colonnes~: image, vérité terrain, ResNet50-UNet, Mask2Former, EoMT. La mIoU d'une seule image varie beaucoup~: les conclusions viennent des 500 images.}
 \note{(≈ 30 s) Trois exemples tirés du notebook. Sur la première image, la baseline produit des taches de fond parasites au bord de la route et autour des voitures~; les deux transformers rendent des contours plus propres. Les petits objets, panneaux en jaune et piéton en rouge, sont trouvés par tous, mais mieux formés par les transformers. Sur une seule image, le classement peut s'inverser, par exemple Mask2Former est moins bon sur la deuxième~: c'est pourquoi les conclusions reposent sur les 500 images et sur le bootstrap.}
 \end{frame}
+
+%==============================================================
+{\setbeamercolor{background canvas}{bg=paper2}
+\begin{frame}{Sur quoi s'appuie EoMT~?}
+\framesubtitle{Résultats · feature importance}
+\setsource{500 images de validation~; analogue de l'importance par permutation}
+\vspace{0.5mm}
+{\small\bfseries Baisse moyenne de mIoU quand un groupe de caractéristiques est retiré (500 images)}\par\vspace{1.5mm}
+\begin{columns}[T,onlytextwidth]
+\column{0.62\textwidth}
+\colorbox{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxsep\relax]{img/importance_slide.png}}\par\vspace{1.5mm}
+\soft{\footnotesize SHAP est impraticable ici~: 524\,288 pixels par image. On retire donc des groupes de caractéristiques (couleur, détails, contexte).}
+\column{0.35\textwidth}
+\begin{card}[colframe=white]\small\textbf{Détails fins}~: baseline $-$0,433 de mIoU, EoMT $-$0,150~: EoMT s'appuie davantage sur la forme.\end{card}\par\vspace{2mm}
+\begin{card}[colframe=white]\small\textbf{Couleur}~: $-$0,077 contre $-$0,032~; elle compte surtout pour les panneaux.\end{card}\par\vspace{2mm}
+\begin{card}[colframe=white]\small\textbf{Contexte}~: bâtiments et route reconnus seuls~; un vélo isolé, beaucoup moins.\end{card}
+\end{columns}
+\note{(≈ 40 s) Pour comprendre sur quoi s'appuie EoMT, j'ai retiré un groupe de caractéristiques à la fois sur les 500 images, et mesuré la perte d'IoU, pour EoMT et pour la baseline~: c'est l'équivalent de l'importance par permutation, SHAP n'étant pas praticable sur un demi-million de pixels. Résultat le plus net~: sans les détails fins, la baseline perd 0,43 de mIoU, EoMT seulement 0,15~; EoMT s'appuie davantage sur la forme. Il dépend aussi moins de la couleur, qui reste importante pour les panneaux. En revanche, un vélo isolé, sans route ni cycliste autour, lui est plus difficile à reconnaître. La note méthodologique détaille aussi l'analyse locale~: attention des requêtes et cartes d'occlusion.}
+\end{frame}
+}
 
 %==============================================================
 \begin{frame}{Limites de la méthode, pistes d'amélioration}
