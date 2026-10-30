@@ -1,6 +1,6 @@
 # CityVision · Preuve de concept · Texte de la présentation
 
-Durée cible : 20 minutes. Plan prévisionnel ≈ 4 min 20, démarche et résultats ≈ 9 min 20, démonstration et conclusion ≈ 5 min, marge ≈ 1 min 20.
+Durée cible : 20 minutes. Plan prévisionnel ≈ 4 min 20, démarche et résultats ≈ 10 min, démonstration et conclusion ≈ 5 min, marge ≈ 40 s.
 Rythme de lecture : environ 130 mots par minute. Le minutage cumulé est indiqué à la fin de chaque diapositive.
 
 ---
@@ -65,7 +65,7 @@ J'ai réutilisé, en le citant, le code de Hugging Face Transformers et la recet
 
 ---
 
-## Partie 2 · Démarche et résultats (≈ 9 min 20)
+## Partie 2 · Démarche et résultats (≈ 10 min)
 
 ### 6. Une comparaison équitable · 0:40
 
@@ -181,7 +181,17 @@ Trois exemples tirés du notebook. Sur la première image, la baseline produit d
 
 *Cumul : 12:25*
 
-### 18. Limites de la méthode, pistes d'amélioration · 0:45
+### 18. Sur quoi s'appuie EoMT ? · 0:40
+
+Pour comprendre sur quoi s'appuie EoMT, j'ai retiré un groupe de caractéristiques à la fois sur les 500 images, et mesuré la perte de mIoU, pour EoMT et pour la baseline. C'est l'équivalent de l'importance par permutation : SHAP n'est pas praticable sur un demi-million de pixels par image.
+
+Le résultat le plus net : sans les détails fins, la baseline perd 0,43 de mIoU, EoMT seulement 0,15. EoMT s'appuie davantage sur la forme. Il dépend aussi moins de la couleur, qui reste importante pour les panneaux.
+
+En revanche, un vélo isolé, sans route ni cycliste autour, lui est plus difficile à reconnaître. L'analyse locale, avec l'attention des requêtes et des cartes d'occlusion, est détaillée dans la note méthodologique.
+
+*Cumul : 13:05*
+
+### 19. Limites de la méthode, pistes d'amélioration · 0:45
 
 Les limites de la méthode elle-même.
 
@@ -189,21 +199,21 @@ EoMT supprime le décodeur et repose entièrement sur un ViT pré-entraîné à 
 
 Les pistes : d'abord la résolution native, le levier attendu pour les petits objets. Un premier indice, sur dix images avec le Mask2Former officiel : 0,708 puis 0,742 en pleine résolution ; mais ce modèle était entraîné en pleine résolution, ce n'est donc pas une preuve. Ensuite, l'augmentation de données de l'article, un entraînement plus long, un ViT plus grand. Et, sans ré-entraîner, l'augmentation au moment du test.
 
-*Cumul : 13:10*
+*Cumul : 13:50*
 
-### 19. Limites de l'étude et suites · 0:30
+### 20. Limites de l'étude et suites · 0:30
 
 Les limites de l'étude. La validation sert à la fois à choisir la meilleure époque et à mesurer : les scores sont un peu optimistes, mais de la même façon pour les trois modèles. Aucun modèle n'a d'augmentation de données, et on observe un sur-apprentissage modéré. Les points de départ pré-entraînés diffèrent, c'est inhérent à chaque méthode.
 
 Suites : plusieurs entraînements par modèle pour mesurer la variance, servir EoMT par l'API sur une machine GPU, le quantifier pour le CPU, et l'évaluer sur le jeu de test officiel.
 
-*Cumul : 13:40*
+*Cumul : 14:20*
 
 ---
 
 ## Partie 3 · Démonstration et conclusion (≈ 5 min)
 
-### 20. Le dashboard, déployé sur le cloud · 4:30 (en direct)
+### 21. Le dashboard, déployé sur le cloud · 4:30 (en direct)
 
 **Avant la présentation :** ouvrir le dashboard quelques minutes à l'avance pour le réveiller (Space gratuit). Garder la capture de cette diapositive comme secours en cas de problème réseau.
 
@@ -221,9 +231,9 @@ Enfin, la synthèse : le graphique précision contre vitesse, et les intervalles
 **Accessibilité (≈ 30 s).**
 Le dashboard suit les critères WCAG : chaque image a un texte alternatif, chaque graphique est doublé d'un tableau, les couleurs restent lisibles pour les daltoniens, et tout se commande au clavier.
 
-*Cumul : 18:10*
+*Cumul : 18:50*
 
-### 21. Conclusion · 0:30
+### 22. Conclusion · 0:30
 
 Pour conclure. EoMT, un modèle de 2025, bat la baseline de 2,7 points de mIoU, de façon statistiquement significative : 15 % de l'erreur restante en moins, et davantage sur les classes difficiles. Il égale Mask2Former en précision, en étant 2,5 fois plus rapide sur GPU, en demi-précision.
 
@@ -231,7 +241,7 @@ Ma recommandation : adopter EoMT pour la prochaine version de CityVision, servi 
 
 Merci. Je suis à votre disposition pour les questions.
 
-*Cumul : 18:40 · marge ≈ 1 min 20*
+*Cumul : 19:20 · marge ≈ 40 s*
 
 ---
 
@@ -260,3 +270,6 @@ Oui : les trois modèles ré-entraînés de zéro dans le notebook livré donnen
 
 **Pourquoi le ciel baisse-t-il ?**
 C'est une grande zone homogène, déjà à 0,918 pour la baseline. La baisse est faible (−0,011) ; le gain des transformers porte sur les objets.
+
+**Pourquoi ne pas utiliser SHAP ?**
+Une image compte 524 288 pixels et autant de prédictions : le calcul exact est impossible, et les approximations par superpixels demandent des milliers de passages par objet, avec un résultat qui dépend du découpage choisi. On utilise donc les équivalents standard en vision : importance par perturbation (globale) et occlusion (locale).

@@ -21,6 +21,7 @@ Outputs (``doc/img_note/``)
 - ``dataset.png``         sample image + mask, class share train vs val
 - ``masques_binaires_fr.png``  the sample's binary masks, one per class present
 - ``interp_local_3col.png``
+- ``presentation_poc/img/importance_slide.png``  mean IoU drop per removed group, for the slides
 
 Usage
 -----
@@ -308,6 +309,58 @@ def figure_dataset(path):
     }
 
 
+def figure_slide_importance(path):
+    """Presentation version of the global importance: mean IoU drop per removed group, large type."""
+    res = json.load(
+        open(
+            os.path.join(ROOT, "results", "poc_interpretability.json"), encoding="utf-8"
+        )
+    )["global"]
+    groups = [
+        ("colour", "Sans couleur"),
+        ("texture", "Sans détails fins"),
+        ("context", "Sans contexte"),
+    ]
+    fig, ax = plt.subplots(figsize=(5.2, 2.7))
+    y = np.arange(len(groups))
+    h = 0.36
+    for k, name in enumerate(("ResNet50-UNet", "EoMT-B")):
+        vals = np.array([res[name][g]["mean_drop"] for g, _ in groups])
+        lo = np.array([res[name][g]["ci_mean_drop"][0] for g, _ in groups])
+        hi = np.array([res[name][g]["ci_mean_drop"][1] for g, _ in groups])
+        pos = y + (k - 0.5) * h
+        ax.barh(
+            pos,
+            vals,
+            height=h * 0.88,
+            color=COLOURS[name],
+            label=name.replace("-B", ""),
+            zorder=2,
+        )
+        ax.errorbar(
+            vals,
+            pos,
+            xerr=[vals - lo, hi - vals],
+            fmt="none",
+            ecolor=INK,
+            elinewidth=0.8,
+            capsize=1.5,
+            zorder=3,
+        )
+        for v, p, top in zip(vals, pos, hi):
+            ax.text(top + 0.008, p, _fr(v, ".3f"), va="center", fontsize=9, color=INK)
+    ax.set_yticks(y, [t for _, t in groups], fontsize=10)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 0.52)
+    ax.set_xlabel("baisse moyenne de mIoU (IC 95 %)", fontsize=8.5, color=MUTED)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _p: _fr(round(v, 2), "g")))
+    ax.legend(frameon=False, fontsize=9, loc="upper right")
+    _style(ax, "x")
+    fig.tight_layout()
+    fig.savefig(path, dpi=250)
+    plt.close(fig)
+
+
 def figure_binary_masks(path):
     """The sample's label map split into one binary mask per class present (targets of mask models)."""
     stats = json.load(
@@ -408,6 +461,9 @@ def main():
     figure_local_3col(
         os.path.join(OUT, "interp_local.png"),
         os.path.join(OUT, "interp_local_3col.png"),
+    )
+    figure_slide_importance(
+        os.path.join(ROOT, "presentation_poc", "img", "importance_slide.png")
     )
     print(json.dumps(report, indent=1, ensure_ascii=False))
     print(f"Saved to {os.path.relpath(OUT, ROOT)}/")
